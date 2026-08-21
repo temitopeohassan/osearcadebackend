@@ -7,6 +7,7 @@ Run:
     uvicorn main:app --reload --port 8000
 """
 
+import os
 import re
 import sqlite3
 import time
@@ -26,6 +27,28 @@ ADDRESS_RE = re.compile(r"^0x[a-fA-F0-9]{40}$")
 MAX_SCORE = 10_000_000  # sanity cap against junk submissions
 SIGNATURE_MAX_AGE = 300  # seconds a signed submission stays valid
 
+# Browser origins allowed to call this API. The mini app runs in an iframe
+# inside the Farcaster client but keeps its own origin, so the deployed
+# frontend domain is the only one production needs.
+#
+# Note this is a browser-enforced control only — it does not stop direct
+# requests from curl or a script. The signature check in POST /api/scores is
+# what actually protects the leaderboard.
+FRONTEND_ORIGIN = "https://osegames.stablehosts.site"
+
+# Vite's dev server, so `npm run dev` can still reach a local API. Drop these
+# by setting ALLOWED_ORIGINS explicitly.
+DEV_ORIGINS = ["http://localhost:5173", "http://127.0.0.1:5173"]
+
+# ALLOWED_ORIGINS overrides the list entirely — comma-separated, useful for
+# adding an ngrok/cloudflared tunnel while testing inside Farcaster.
+_origins_env = os.getenv("ALLOWED_ORIGINS", "").strip()
+ALLOWED_ORIGINS = (
+    [o.strip() for o in _origins_env.split(",") if o.strip()]
+    if _origins_env
+    else [FRONTEND_ORIGIN, *DEV_ORIGINS]
+)
+
 
 def score_message(game: str, address: str, score: int, ts: int) -> str:
     """Canonical message the wallet signs. Must match the frontend exactly."""
@@ -41,9 +64,9 @@ app = FastAPI(title="Ose Games API")
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],  # tighten to your deployed domain in production
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_origins=ALLOWED_ORIGINS,
+    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_headers=["Content-Type"],
 )
 
 
